@@ -316,6 +316,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "socks-over-rdp-plugin"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "mux",
+ "protocol",
+ "tokio",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "socks-over-rdp-server"
 version = "0.1.0"
 dependencies = [
