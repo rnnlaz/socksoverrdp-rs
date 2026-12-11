@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/protocol", "crates/socks",
+    "crates/protocol", "crates/shape", "crates/socks",
 ]
 
 [workspace.package]
