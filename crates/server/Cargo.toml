@@ -1,0 +1,33 @@
+[package]
+name = "socks-over-rdp-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "RdpSessionHelper"
+path = "src/main.rs"
+
+[dependencies]
+bytes.workspace = true
+clap.workspace = true
+mux.workspace = true
+protocol.workspace = true
+shape.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+]
+
+[lints]
+workspace = true
