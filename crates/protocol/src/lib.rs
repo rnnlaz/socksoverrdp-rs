@@ -66,7 +66,7 @@ impl Frame {
             });
         }
 
-        dst.reverse();
+        dst.reserve(HEADER_SIZE + len);
         dst.put_u32_le(self.conn_id);
         dst.put_u32_le(len as u32);
         dst.put_u8(if self.close { FLAG_CLOSE } else { FLAG_DATA });
