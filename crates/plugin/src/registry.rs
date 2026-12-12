@@ -83,6 +83,7 @@ impl Drop for OwnedRegKey {
 pub struct PluginSettings {
     pub enabled: bool,
     pub prompted: bool,
+    pub clipboard: bool,
     pub ip: String,
     pub port: String,
 }
@@ -92,6 +93,7 @@ impl Default for PluginSettings {
         Self {
             enabled: false,
             prompted: false,
+            clipboard: true,
             ip: "127.0.0.1".to_owned(),
             port: "1080".to_owned(),
         }
@@ -114,6 +116,9 @@ pub fn load_settings() -> Option<PluginSettings> {
     }
     if let Some(prompted) = query_dword(key.raw(), "prompted") {
         settings.prompted = prompted != 0;
+    }
+    if let Some(clipboard) = query_dword(key.raw(), "clipboard") {
+        settings.clipboard = clipboard != 0;
     }
     if let Some(ip) = query_string(key.raw(), "ip")
         && ip.len() < 46
@@ -148,6 +153,7 @@ pub fn register_server(module: HMODULE, per_user: bool) -> HRESULT {
         set_reg_sz(clsid_root, &inproc_key, Some("ThreadingModel"), "Free"),
         set_reg_sz(HKEY_CURRENT_USER, ADDIN_KEY_PATH, Some("Name"), CLSID_STR),
         set_reg_dword(HKEY_CURRENT_USER, ADDIN_KEY_PATH, "enabled", 1),
+        set_reg_dword(HKEY_CURRENT_USER, ADDIN_KEY_PATH, "clipboard", 1),
         set_reg_sz(HKEY_CURRENT_USER, ADDIN_KEY_PATH, Some("ip"), "127.0.0.1"),
         set_reg_sz(HKEY_CURRENT_USER, ADDIN_KEY_PATH, Some("port"), "1080"),
     ];

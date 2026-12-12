@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 bytes.workspace = true
+clipboard.workspace = true
 mux.workspace = true
 protocol.workspace = true
 tokio.workspace = true

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 bytes.workspace = true
 clap.workspace = true
+clipboard.workspace = true
 mux.workspace = true
 protocol.workspace = true
 shape.workspace = true

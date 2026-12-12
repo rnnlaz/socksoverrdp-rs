@@ -7,6 +7,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use clap::Parser;
 use mux::ChannelIo;
+use mux::ControlIo;
 use mux::MuxConfig;
 use shape::ShapeConfig;
 use tokio::sync::mpsc;
@@ -19,6 +20,7 @@ use tracing_subscriber::EnvFilter;
 use crate::channel::DynamicChannel;
 
 const CHANNEL_QUEUE_CAPACITY: usize = 256;
+const CONTROL_QUEUE_CAPACITY: usize = 64;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -49,6 +51,10 @@ struct Cli {
     /// Longest random pause between chunks in milliseconds
     #[arg(long, default_value_t = 4)]
     jitter: u64,
+
+    /// Disable bidirectional plain-text clipboard synchronization
+    #[arg(long)]
+    no_clipboard: bool,
 }
 
 impl Cli {
@@ -140,6 +146,22 @@ async fn main() -> ExitCode {
         }
     });
 
+    let (control, clipboard_task) = if cli.no_clipboard {
+        (None, None)
+    } else {
+        let (in_tx, in_rx) = mpsc::channel::<Bytes>(CONTROL_QUEUE_CAPACITY);
+        let (out_tx, out_rx) = mpsc::channel::<Bytes>(CONTROL_QUEUE_CAPACITY);
+        let task = clipboard::spawn_sync(in_rx, out_tx, shutdown_rx.clone());
+        info!("clipboard synchronization enabled");
+        (
+            Some(ControlIo {
+                inbound: in_tx,
+                outbound: out_rx,
+            }),
+            Some(task),
+        )
+    };
+
     let config = MuxConfig {
         shape: cli.to_shape_config(),
         ..MuxConfig::default()
@@ -149,7 +171,7 @@ async fn main() -> ExitCode {
         outbound: outbound_tx,
     };
 
-    let exit = match mux::run_server(io, config, shutdown_rx).await {
+    let exit = match mux::run_server(io, control, config, shutdown_rx).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!(error = %err, "multiplexer exited with error");
@@ -159,6 +181,9 @@ async fn main() -> ExitCode {
 
     let _ = shutdown_tx.send(true);
     channel.cancel_io();
+    if let Some(task) = clipboard_task {
+        let _ = task.await;
+    }
     let _ = reader_task.await;
     let _ = writer_task.await;
     exit

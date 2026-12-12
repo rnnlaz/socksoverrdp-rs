@@ -27,10 +27,13 @@ use tracing::warn;
 
 use crate::ChannelIo;
 use crate::ConnMap;
+use crate::ControlIo;
 use crate::FrameWriter;
 use crate::MuxConfig;
 use crate::MuxError;
+use crate::deliver_control;
 use crate::deliver_frame;
+use crate::spawn_control_pump;
 use crate::spawn_writer;
 use crate::wait_shutdown;
 
@@ -38,10 +41,18 @@ use crate::wait_shutdown;
 /// and relays TCP streams to target hosts until the channel closes or shutdown is signaled.
 pub async fn run_server(
     mut io: ChannelIo,
+    control: Option<ControlIo>,
     config: MuxConfig,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), MuxError> {
     let (writer, writer_handle) = spawn_writer(io.outbound, config, shutdown.clone());
+    let (control_in, control_handle) = match control {
+        Some(ctrl) => {
+            let handle = spawn_control_pump(ctrl.outbound, writer.clone(), shutdown.clone());
+            (Some(ctrl.inbound), Some(handle))
+        }
+        None => (None, None),
+    };
     let conns: ConnMap = Arc::new(Mutex::new(HashMap::new()));
     let mut decoder = FrameDecoder::new();
 
@@ -64,6 +75,12 @@ pub async fn run_server(
             match decoder.next_frame() {
                 Ok(Some(frame)) => {
                     let conn_id = frame.conn_id;
+                    if conn_id == protocol::CONTROL_CONN_ID {
+                        if let Some(tx) = &control_in {
+                            deliver_control(tx, frame.payload, config.write_timeout).await;
+                        }
+                        continue;
+                    }
                     let tx =
                         get_or_spawn_connection(conn_id, &conns, &writer, config, shutdown.clone())
                             .await;
@@ -75,6 +92,9 @@ pub async fn run_server(
         }
     };
 
+    if let Some(handle) = control_handle {
+        handle.abort();
+    }
     conns.lock().await.clear();
     drop(writer);
     let _ = writer_handle.await;

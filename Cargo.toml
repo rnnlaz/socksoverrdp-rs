@@ -4,6 +4,7 @@ members = [
     "crates/protocol",
     "crates/socks",
     "crates/shape",
+    "crates/clipboard",
     "crates/mux",
     "crates/server",
     "crates/plugin",
@@ -18,6 +19,7 @@ license = "MIT"
 protocol = { path = "crates/protocol" }
 socks = { path = "crates/socks" }
 shape = { path = "crates/shape" }
+clipboard = { path = "crates/clipboard" }
 mux = { path = "crates/mux" }
 
 bytes = "1"

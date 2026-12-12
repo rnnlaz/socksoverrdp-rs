@@ -9,7 +9,8 @@
 ## 附加功能
 
 - 流量整形：支持令牌桶限速、突发控制、随机分片长度与发送抖动
-- 命令行配置：支持通过参数调整限速、突发、分片、抖动及日志级别
+- 剪切板同步：复用现有 DVC 通道实现双向纯文本实时同步
+- 命令行配置：支持通过参数调整限速、突发、分片、抖动、剪切板开关及日志级别
 
 ## 构建
 
@@ -53,6 +54,7 @@ regsvr32 /u target\release\socks_over_rdp_plugin.dll
 | 键名 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `enabled` | `REG_DWORD` | `1` | `1` 启用，`0` 禁用 |
+| `clipboard` | `REG_DWORD` | `1` | `1` 启用剪切板同步，`0` 禁用 |
 | `ip` | `REG_SZ` | `127.0.0.1` | 本地监听地址 |
 | `port` | `REG_SZ` | `1080` | 本地监听端口 |
 
@@ -66,6 +68,9 @@ regsvr32 /u target\release\socks_over_rdp_plugin.dll
 
 # 关闭限速与抖动
 .\RdpSessionHelper.exe --rate 0 --chunk 0 --jitter 0
+
+# 关闭剪切板同步
+.\RdpSessionHelper.exe --no-clipboard
 
 # 查看全部参数
 .\RdpSessionHelper.exe --help

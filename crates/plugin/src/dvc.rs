@@ -4,6 +4,7 @@ use std::thread;
 
 use bytes::Bytes;
 use mux::ChannelIo;
+use mux::ControlIo;
 use mux::MuxConfig;
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
@@ -39,6 +40,7 @@ use crate::registry::PluginSettings;
 
 const INBOUND_QUEUE_CAPACITY: usize = 1024;
 const OUTBOUND_QUEUE_CAPACITY: usize = 256;
+const CONTROL_QUEUE_CAPACITY: usize = 64;
 
 fn debug_log(msg: &str) {
     let wide = registry::to_wide_null(&format!("[SocksOverRDP] {msg}\n"));
@@ -61,7 +63,11 @@ struct SessionHandle {
 }
 
 impl SessionHandle {
-    fn start(channel: IWTSVirtualChannel, bind_addr: String) -> Option<Self> {
+    fn start(
+        channel: IWTSVirtualChannel,
+        bind_addr: String,
+        clipboard_enabled: bool,
+    ) -> Option<Self> {
         let runtime = match Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("socks-dvc")
@@ -103,14 +109,33 @@ impl SessionHandle {
                 }
             };
 
+            let (control, clipboard_task) = if clipboard_enabled {
+                let (in_tx, in_rx) = mpsc::channel::<Bytes>(CONTROL_QUEUE_CAPACITY);
+                let (out_tx, out_rx) = mpsc::channel::<Bytes>(CONTROL_QUEUE_CAPACITY);
+                let task = clipboard::spawn_sync(in_rx, out_tx, mux_shutdown.clone());
+                debug_log("clipboard synchronization enabled");
+                (
+                    Some(ControlIo {
+                        inbound: in_tx,
+                        outbound: out_rx,
+                    }),
+                    Some(task),
+                )
+            } else {
+                (None, None)
+            };
+
             let io = ChannelIo {
                 inbound: inbound_rx,
                 outbound: outbound_tx,
             };
             if let Err(err) =
-                mux::run_client(listener, io, MuxConfig::default(), mux_shutdown).await
+                mux::run_client(listener, io, control, MuxConfig::default(), mux_shutdown).await
             {
                 debug_log(&format!("client mux exited with error: {err}"));
+            }
+            if let Some(task) = clipboard_task {
+                task.abort();
             }
         });
 
@@ -237,7 +262,7 @@ impl IWTSListenerCallback_Impl for SocksListenerCallback_Impl {
         let settings = registry::load_settings().unwrap_or_else(|| self.settings.clone());
         let bind_addr = format!("{}:{}", settings.ip, settings.port);
 
-        let Some(session) = SessionHandle::start(channel, bind_addr) else {
+        let Some(session) = SessionHandle::start(channel, bind_addr, settings.clipboard) else {
             return Err(Error::from_hresult(E_FAIL));
         };
 

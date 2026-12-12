@@ -9,7 +9,8 @@ Based on the design of [nccgroup/SocksOverRDP](https://github.com/nccgroup/Socks
 ## Additions
 
 - Traffic shaping: token-bucket rate limiting, burst control, randomized chunk sizes, and inter-chunk jitter
-- CLI configuration: tune rate, burst, chunk size, jitter, and log verbosity via command-line flags
+- Clipboard sync: bidirectional plain-text clipboard synchronization over the existing DVC channel
+- CLI configuration: tune rate, burst, chunk size, jitter, clipboard sync, and log verbosity via command-line flags
 
 ## Build
 
@@ -53,6 +54,7 @@ Plugin settings are stored under `HKCU\SOFTWARE\Microsoft\Terminal Server Client
 | Value | Type | Default | Description |
 | --- | --- | --- | --- |
 | `enabled` | `REG_DWORD` | `1` | `1` to enable, `0` to disable |
+| `clipboard` | `REG_DWORD` | `1` | `1` to enable clipboard sync, `0` to disable |
 | `ip` | `REG_SZ` | `127.0.0.1` | Local listen address |
 | `port` | `REG_SZ` | `1080` | Local listen port |
 
@@ -66,6 +68,9 @@ Connect to the target host with `mstsc.exe`, then run `RdpSessionHelper.exe` ins
 
 # Disable rate limiting and jitter
 .\RdpSessionHelper.exe --rate 0 --chunk 0 --jitter 0
+
+# Disable clipboard synchronization
+.\RdpSessionHelper.exe --no-clipboard
 
 # Show all options
 .\RdpSessionHelper.exe --help

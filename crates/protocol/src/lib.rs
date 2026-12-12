@@ -10,6 +10,7 @@ use thiserror::Error;
 
 pub const CHANNEL_NAME: &str = "Microsoft::Windows::RDS::SessionControl::v01.00";
 pub const CHANNEL_NAME_CSTR: &CStr = c"Microsoft::Windows::RDS::SessionControl::v01.00";
+pub const CONTROL_CONN_ID: u32 = 0;
 pub const HEADER_SIZE: usize = 9;
 pub const MAX_PAYLOAD_SIZE: usize = 4096;
 

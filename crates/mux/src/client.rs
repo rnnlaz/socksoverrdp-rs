@@ -21,10 +21,13 @@ use tracing::warn;
 
 use crate::ChannelIo;
 use crate::ConnMap;
+use crate::ControlIo;
 use crate::FrameWriter;
 use crate::MuxConfig;
 use crate::MuxError;
+use crate::deliver_control;
 use crate::deliver_frame;
+use crate::spawn_control_pump;
 use crate::spawn_writer;
 use crate::wait_shutdown;
 
@@ -33,10 +36,18 @@ use crate::wait_shutdown;
 pub async fn run_client(
     listener: TcpListener,
     mut io: ChannelIo,
+    control: Option<ControlIo>,
     config: MuxConfig,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), MuxError> {
     let (writer, writer_handle) = spawn_writer(io.outbound, config, shutdown.clone());
+    let (control_in, control_handle) = match control {
+        Some(ctrl) => {
+            let handle = spawn_control_pump(ctrl.outbound, writer.clone(), shutdown.clone());
+            (Some(ctrl.inbound), Some(handle))
+        }
+        None => (None, None),
+    };
     let conns: ConnMap = Arc::new(Mutex::new(HashMap::new()));
     let next_conn_id = Arc::new(AtomicU32::new(1));
 
@@ -60,7 +71,7 @@ pub async fn run_client(
                 },
             };
 
-            let conn_id = next_conn_id.fetch_add(1, Ordering::Relaxed);
+            let conn_id = alloc_conn_id(&next_conn_id);
             let (tx, rx) = mpsc::channel(config.conn_queue_capacity);
             accept_conns.lock().await.insert(conn_id, tx);
 
@@ -99,6 +110,12 @@ pub async fn run_client(
             match decoder.next_frame() {
                 Ok(Some(frame)) => {
                     let conn_id = frame.conn_id;
+                    if conn_id == protocol::CONTROL_CONN_ID {
+                        if let Some(tx) = &control_in {
+                            deliver_control(tx, frame.payload, config.write_timeout).await;
+                        }
+                        continue;
+                    }
                     let tx = conns.lock().await.get(&conn_id).cloned();
                     if let Some(tx) = tx {
                         deliver_frame(conn_id, &tx, frame, config.write_timeout, &conns, &writer)
@@ -112,10 +129,22 @@ pub async fn run_client(
     };
 
     accept_handle.abort();
+    if let Some(handle) = control_handle {
+        handle.abort();
+    }
     conns.lock().await.clear();
     drop(writer);
     let _ = writer_handle.await;
     result
+}
+
+fn alloc_conn_id(next: &AtomicU32) -> u32 {
+    loop {
+        let id = next.fetch_add(1, Ordering::Relaxed);
+        if id != protocol::CONTROL_CONN_ID {
+            return id;
+        }
+    }
 }
 
 async fn relay_local_stream(

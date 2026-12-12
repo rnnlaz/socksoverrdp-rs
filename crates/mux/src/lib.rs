@@ -41,6 +41,13 @@ pub struct ChannelIo {
     pub outbound: mpsc::Sender<Bytes>,
 }
 
+/// Optional bidirectional control stream (`conn_id = 0`) multiplexed alongside SOCKS connections.
+#[derive(Debug)]
+pub struct ControlIo {
+    pub inbound: mpsc::Sender<Bytes>,
+    pub outbound: mpsc::Receiver<Bytes>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct MuxConfig {
     pub shape: ShapeConfig,
@@ -207,6 +214,50 @@ pub(crate) async fn wait_shutdown(shutdown: &mut watch::Receiver<bool>) {
 }
 
 pub(crate) type ConnMap = Arc<Mutex<HashMap<u32, mpsc::Sender<Frame>>>>;
+
+pub(crate) fn spawn_control_pump(
+    mut outbound: mpsc::Receiver<Bytes>,
+    writer: FrameWriter,
+    mut shutdown: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let payload = tokio::select! {
+                biased;
+                _ = wait_shutdown(&mut shutdown) => break,
+                maybe = outbound.recv() => match maybe {
+                    Some(data) => data,
+                    None => break,
+                },
+            };
+            if !writer.send_data(protocol::CONTROL_CONN_ID, payload).await {
+                break;
+            }
+        }
+    })
+}
+
+pub(crate) async fn deliver_control(
+    tx: &mpsc::Sender<Bytes>,
+    payload: Bytes,
+    write_timeout: Duration,
+) {
+    if payload.is_empty() {
+        return;
+    }
+    match tx.try_send(payload) {
+        Ok(()) => {}
+        Err(TrySendError::Full(payload)) => {
+            if time::timeout(write_timeout, tx.send(payload))
+                .await
+                .is_err()
+            {
+                warn!("control stream queue stalled; dropping frame");
+            }
+        }
+        Err(TrySendError::Closed(_)) => {}
+    }
+}
 
 /// Delivers a decoded frame to a connection queue without letting one stalled peer wedge the
 /// demux loop indefinitely.

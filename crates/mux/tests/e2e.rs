@@ -3,7 +3,10 @@
 use std::net::SocketAddr;
 
 use bytes::Bytes;
+use clipboard::ClipboardDecoder;
+use clipboard::ClipboardItem;
 use mux::ChannelIo;
+use mux::ControlIo;
 use mux::MuxConfig;
 use mux::run_client;
 use mux::run_server;
@@ -41,8 +44,51 @@ async fn spawn_echo_server() -> SocketAddr {
 }
 
 async fn start_mux_pair(shape: ShapeConfig) -> (SocketAddr, watch::Sender<bool>) {
+    let (proxy_addr, shutdown, _, _) = start_mux_pair_with_control(shape, false).await;
+    (proxy_addr, shutdown)
+}
+
+type ControlEndpoints = (mpsc::Sender<Bytes>, mpsc::Receiver<Bytes>);
+
+async fn start_mux_pair_with_control(
+    shape: ShapeConfig,
+    with_control: bool,
+) -> (
+    SocketAddr,
+    watch::Sender<bool>,
+    Option<ControlEndpoints>,
+    Option<ControlEndpoints>,
+) {
     let (c2s_tx, c2s_rx) = mpsc::channel::<Bytes>(64);
     let (s2c_tx, s2c_rx) = mpsc::channel::<Bytes>(64);
+
+    let (client_ctrl, client_ep) = if with_control {
+        let (in_tx, in_rx) = mpsc::channel::<Bytes>(64);
+        let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);
+        (
+            Some(ControlIo {
+                inbound: in_tx,
+                outbound: out_rx,
+            }),
+            Some((out_tx, in_rx)),
+        )
+    } else {
+        (None, None)
+    };
+
+    let (server_ctrl, server_ep) = if with_control {
+        let (in_tx, in_rx) = mpsc::channel::<Bytes>(64);
+        let (out_tx, out_rx) = mpsc::channel::<Bytes>(64);
+        (
+            Some(ControlIo {
+                inbound: in_tx,
+                outbound: out_rx,
+            }),
+            Some((out_tx, in_rx)),
+        )
+    } else {
+        (None, None)
+    };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let config = MuxConfig {
@@ -60,6 +106,7 @@ async fn start_mux_pair(shape: ShapeConfig) -> (SocketAddr, watch::Sender<bool>)
                 inbound: c2s_rx,
                 outbound: s2c_tx,
             },
+            server_ctrl,
             config,
             server_shutdown,
         )
@@ -73,13 +120,14 @@ async fn start_mux_pair(shape: ShapeConfig) -> (SocketAddr, watch::Sender<bool>)
                 inbound: s2c_rx,
                 outbound: c2s_tx,
             },
+            client_ctrl,
             config,
             shutdown_rx,
         )
         .await;
     });
 
-    (proxy_addr, shutdown_tx)
+    (proxy_addr, shutdown_tx, client_ep, server_ep)
 }
 
 #[tokio::test]
@@ -161,6 +209,48 @@ async fn socks4_concurrent_multiplexed_streams() {
     for task in tasks {
         task.await.unwrap();
     }
+
+    let _ = shutdown.send(true);
+}
+
+#[tokio::test]
+async fn clipboard_control_stream_bidirectional_with_fragmentation() {
+    let tiny_chunks = ShapeConfig {
+        rate: 0,
+        burst: 0,
+        min_chunk: 5,
+        max_chunk: 11,
+        jitter: std::time::Duration::ZERO,
+    };
+    let (_, shutdown, client_ep, server_ep) = start_mux_pair_with_control(tiny_chunks, true).await;
+    let (client_tx, mut client_rx) = client_ep.unwrap();
+    let (server_tx, mut server_rx) = server_ep.unwrap();
+
+    let c2s_item = ClipboardItem::Text("local -> remote 剪切板测试".to_owned());
+    client_tx.send(c2s_item.encode().unwrap()).await.unwrap();
+
+    let mut server_decoder = ClipboardDecoder::new();
+    let received_on_server = loop {
+        let chunk = server_rx.recv().await.unwrap();
+        server_decoder.push(&chunk);
+        if let Some(item) = server_decoder.next_item().unwrap() {
+            break item;
+        }
+    };
+    assert_eq!(received_on_server, c2s_item);
+
+    let s2c_item = ClipboardItem::Text("remote -> local ".repeat(512));
+    server_tx.send(s2c_item.encode().unwrap()).await.unwrap();
+
+    let mut client_decoder = ClipboardDecoder::new();
+    let received_on_client = loop {
+        let chunk = client_rx.recv().await.unwrap();
+        client_decoder.push(&chunk);
+        if let Some(item) = client_decoder.next_item().unwrap() {
+            break item;
+        }
+    };
+    assert_eq!(received_on_client, s2c_item);
 
     let _ = shutdown.send(true);
 }
